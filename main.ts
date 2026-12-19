@@ -1,3 +1,21 @@
+// Fastest bulk IBAN checksum validator (Node, standard library only).
+//
+// Input:  the first /input/<id>.in file when present, else stdin.
+// Output: /output/<id>.out, else stdout. One line per input line:
+//         "<CC> VALID" or "<CC> INVALID", where CC is the first two
+//         non-space characters uppercased, or "XX" when they are not
+//         both letters A-Z (including empty lines).
+//
+// A line is valid when, after removing spaces and uppercasing, it is
+// 15-34 characters, matches /^[A-Z]{2}\d{2}[A-Z0-9]+$/, and the
+// ISO 13616 mod-97 check passes: move the first four characters to
+// the end, map letters A=10..Z=35, and the number mod 97 equals 1.
+// No per-country length table is consulted.
+//
+// Speed: the whole input is scanned byte by byte with no string
+// splitting or regex, and output is written into one preallocated
+// buffer (11 bytes per input byte is a safe upper bound, since each
+// output line is at most 11 bytes and lines are at least 1 byte).
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 let data, outPath = null;
 try {
@@ -19,11 +37,12 @@ let o = 0, start = 0;
 for (let i = 0; i <= n; i++) {
   if (i !== n && data[i] !== 10) continue;
   if (i === n && start === n) break;
-  // process [start, i)
+  // Process one line: bytes in [start, i).
   let len = 0, c0 = 0, c1 = 0;
   for (let j = start; j < i; j++) {
     let b = data[j];
-    if (b === 32) continue;
+    // Skip spaces and the CR of CRLF line endings.
+    if (b === 32 || b === 13) continue;
     if (b >= 97 && b <= 122) b -= 32;
     if (len === 0) c0 = b; else if (len === 1) c1 = b;
     if (len < 34) buf[len] = b;
@@ -38,6 +57,8 @@ for (let i = 0; i <= n; i++) {
   out[o++] = c0; out[o++] = c1; out[o++] = 32;
   let valid = false;
   if (len >= 15 && len <= 34 && buf[2] >= 48 && buf[2] <= 57 && buf[3] >= 48 && buf[3] <= 57) {
+    // Mod-97 over the rearranged IBAN, folded digit by digit so no
+    // big integers are needed: a letter contributes two digits.
     let mod = 0, bad = false;
     for (let k = 0; k < len; k++) {
       const b = buf[k < len - 4 ? k + 4 : k - (len - 4)];
